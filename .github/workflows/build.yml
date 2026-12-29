@@ -1,0 +1,21 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -A x64
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - name: pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
+          Expand-Archive pv.zip -DestinationPath pv
+          $p = Start-Process -Wait -PassThru -NoNewWindow pv/pluginval.exe -ArgumentList '--strictness-level 5 --skip-gui-tests --validate "build/ManleyLikeEQ_artefacts/Release/VST3/ManleyLike EQ.vst3"'
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ManleyLikeEQ-VST3-Windows
+          path: build/ManleyLikeEQ_artefacts/Release/VST3
