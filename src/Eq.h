@@ -112,10 +112,10 @@ struct DcBlock {
 };
 
 // Diode-bridge limiter in the manner of the Neve 2264: fixed 1 ms attack, 50 ms recovery,
-// threshold +15 dBu (0 VU = +4 dBu = -18 dBFS, so -7 dBFS). Modelled, not measured.
+// threshold 0 dBFS. Modelled, not measured.
 class Limiter {
 public:
-    static constexpr double kThresholdDb = -7.0, kAttack = 0.001, kRecovery = 0.050, kKneeDb = 2.0;
+    static constexpr double kThresholdDb = 0.0, kAttack = 0.001, kRecovery = 0.050, kKneeDb = 2.0;
 
     void prepare(double fs) {
         att = std::exp(-1.0 / (kAttack * fs));

@@ -30,7 +30,12 @@ Apvts::ParameterLayout layout() {
     knob("lowCut", "LF Atten", 0, 10, 0);
     choice("lowSel", "LF Freq", {"20", "30", "60", "90", "120"}, 2);
     knob("highBoost", "HF Boost", 0, 10, 0);
-    knob("bandwidth", "Bandwidth", 1, 10, 5);
+    // 5 sits at twelve o'clock: 1..5 fills the left half, 5..10 the right
+    l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bandwidth", 1}, "Bandwidth",
+          juce::NormalisableRange<float>(1.0f, 10.0f,
+              [](float, float, float p) { return p < 0.5f ? 1.0f + 8.0f * p : 5.0f + 10.0f * (p - 0.5f); },
+              [](float, float, float v) { return v < 5.0f ? (v - 1.0f) / 8.0f : 0.5f + (v - 5.0f) / 10.0f; }),
+          5.0f));
     choice("highSel", "HF Freq", {"1k", "1.5k", "2k", "3k", "4k", "5k", "8k", "10k", "12k", "14k", "16k"}, 3);
     knob("highCut", "HF Atten", 0, 10, 0);
     choice("cutSel", "Atten Freq", {"4k", "8k", "12k", "16k", "20k"}, 2);
@@ -350,7 +355,7 @@ public:
         text(g, "IN", 384, 334);
         text(g, "OUT", 384, 404);
         text(g, "LIMITER", 603, 324);
-        text(g, "50 ms  /  +15", 603, 421);
+        text(g, "50 ms  /  0 dBFS", 603, 421);
 
         // gain reduction meter, one lamp per 1.5 dB
         text(g, "GAIN REDUCTION dB", 758, 346);
@@ -394,7 +399,10 @@ private:
         const float r = k.selector ? 34.0f : 39.0f;
         g.setFont(juce::FontOptions(11.0f));
         for (int i = 0; i < n; ++i) {
-            const float a = juce::MathConstants<float>::pi * (1.25f + 1.5f * (float) i / (float) (n - 1));
+            float pos = (float) i / (float) (n - 1);
+            if (juce::String(k.id) == "bandwidth")
+                pos = proc.state.getParameter(k.id)->convertTo0to1((float) (i + 1));
+            const float a = juce::MathConstants<float>::pi * (1.25f + 1.5f * pos);
             g.drawLine({ c.getPointOnCircumference(r, a), c.getPointOnCircumference(r + 4, a) }, 1.2f);
             const auto t = c.getPointOnCircumference(r + 13, a);
             g.drawText(k.marks[i], juce::Rectangle<float>(28, 12).withCentre(t), juce::Justification::centred);
