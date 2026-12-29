@@ -111,6 +111,44 @@ struct DcBlock {
     double run(double x) { y1 = x - x1 + r * y1; x1 = x; return y1; }
 };
 
+// Diode-bridge limiter in the manner of the Neve 2264: fixed 1 ms attack, 50 ms recovery,
+// threshold +15 dBu (0 VU = +4 dBu = -18 dBFS, so -7 dBFS). Modelled, not measured.
+class Limiter {
+public:
+    static constexpr double kThresholdDb = -7.0, kAttack = 0.001, kRecovery = 0.050, kKneeDb = 2.0;
+
+    void prepare(double fs) {
+        att = std::exp(-1.0 / (kAttack * fs));
+        rel = std::exp(-1.0 / (kRecovery * fs));
+        for (auto& c : ch) { c.tx.prepare(fs, 30); c.dc.prepare(fs); }
+        peak = gr = 0;
+    }
+    double reductionDb() const { return gr; }
+
+    // Stereo-linked, one call per sample. n is 1 or 2.
+    void run(double* x, int n) {
+        double in = 0;
+        for (int i = 0; i < n; ++i) in = std::max(in, std::abs(x[i]));
+        peak = std::max(in, peak * rel);                  // peak detector
+        const double over = 20 * std::log10(peak + 1.0e-12) - kThresholdDb;
+        double target = 0;
+        if (over > kKneeDb / 2)       target = over;
+        else if (over > -kKneeDb / 2) target = (over + kKneeDb / 2) * (over + kKneeDb / 2) / (2 * kKneeDb);
+        target *= 0.99;                                   // about 100:1
+        gr = target > gr ? att * gr + (1 - att) * target : target;
+        const double g = std::pow(10.0, -gr / 20);
+        // the bridge gets dirtier the harder it works
+        const double k = 0.15 + 0.02 * std::min(gr, 20.0);
+        for (int i = 0; i < n; ++i)
+            x[i] = ch[i].dc.run(ch[i].tx.run(shaper(x[i] * g, k, 0.05), 0.6));
+    }
+
+private:
+    struct Path { Transformer tx; DcBlock dc; };
+    Path ch[2];
+    double att = 0, rel = 0, peak = 0, gr = 0;
+};
+
 class Channel {
 public:
     void prepare(double sampleRate) {

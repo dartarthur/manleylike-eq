@@ -43,5 +43,17 @@ int main() {
         }
         check("THD percent", 100 * std::sqrt(rest) / h1, 0.25, 0.25);
     }
+    // limiter: 1 kHz steady sine, output peak and gain reduction
+    for (double level : {-20.0, -3.0, 6.0}) {
+        Limiter lim; lim.prepare(fs);
+        const double a = std::pow(10.0, level / 20); double pk = 0;
+        for (int i = 0; i < (int) fs; ++i) {
+            double x = a * std::sin(2 * kPi * 1000 * i / fs);
+            lim.run(&x, 1);
+            if (i > fs / 2) pk = std::max(pk, std::abs(x));
+        }
+        std::printf("  limiter in %g dBFS, GR %.2f dB\n", level, lim.reductionDb());
+        check("limiter output peak dB", 20 * std::log10(pk), std::min(level, -7.0), 0.8);
+    }
     return fails;
 }
