@@ -9,14 +9,6 @@ const char* const ids[] = { "lowBoost", "lowCut", "lowSel", "highBoost", "bandwi
                             "highCut", "cutSel", "drive", "output", "eqIn", "analog", "limiter", "power" };
 constexpr int numParams = 14;
 
-struct Preset { const char* name; float v[numParams]; };
-const Preset presets[] = {
-    { "Default", { 0, 0, 2, 0, 5, 3, 0, 2, 0, 0, 1, 1, 0, 1 } },
-    { "Kick",    { 5, 0, 0, 10, 5, 2, 0, 2, 0, 0, 1, 1, 0, 1 } },
-    { "Snare",   { 7, 0, 4, 7, 5, 3, 0, 2, 0, 0, 1, 1, 0, 1 } },
-};
-constexpr int numPresets = 3;
-
 Apvts::ParameterLayout layout() {
     Apvts::ParameterLayout l;
     auto knob = [&](const char* id, const char* name, float lo, float hi, float def) {
@@ -102,29 +94,20 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    int getNumPrograms() override { return numPresets; }
-    int getCurrentProgram() override { return program; }
-    void setCurrentProgram(int i) override {
-        if (i < 0 || i >= numPresets) return;
-        program = i;
-        for (int p = 0; p < numParams; ++p) {
-            auto* param = state.getParameter(ids[p]);
-            param->setValueNotifyingHost(param->convertTo0to1(presets[i].v[p]));
-        }
-    }
-    const juce::String getProgramName(int i) override { return presets[juce::jlimit(0, numPresets - 1, i)].name; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
 
     void getStateInformation(juce::MemoryBlock& d) override {
         auto tree = state.copyState();
-        tree.setProperty("program", program, nullptr);
         if (auto xml = tree.createXml()) copyXmlToBinary(*xml, d);
     }
     void setStateInformation(const void* data, int size) override {
         if (auto xml = getXmlFromBinary(data, size)) {
             auto tree = juce::ValueTree::fromXml(*xml);
             if (!tree.isValid()) return;
-            program = juce::jlimit(0, numPresets - 1, (int) tree.getProperty("program", 0));
             state.replaceState(tree);
         }
     }
@@ -176,7 +159,7 @@ private:
     bool limiterWas = false;
     std::unique_ptr<juce::dsp::Oversampling<float>> os;
     double rate = 192000;
-    int maxBlock = 512, program = 0;
+    int maxBlock = 512;
 };
 
 constexpr int kW = 1180, kH = 450;
@@ -185,7 +168,6 @@ const juce::Colour ink(0xffece8e0), plum(0xff322a33), bar(0xff141416);
 class Look : public juce::LookAndFeel_V4 {
 public:
     Look() {
-        setColour(juce::PopupMenu::backgroundColourId, bar);
         setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
         setColour(juce::TextButton::textColourOffId, ink.withAlpha(0.85f));
     }
@@ -310,15 +292,11 @@ public:
         limitLink = std::make_unique<Apvts::ButtonAttachment>(p.state, "limiter", limit);
         powerLink = std::make_unique<Apvts::ButtonAttachment>(p.state, "power", power);
 
-        add(menu,  { 10, 7, 44, 30 });   add(undo, { 66, 7, 56, 30 });  add(redo, { 126, 7, 56, 30 });
-        add(prev,  { 436, 7, 32, 30 });  add(name, { 470, 7, 240, 30 }); add(next, { 712, 7, 32, 30 });
+        add(undo,  { 14, 7, 56, 30 });   add(redo, { 74, 7, 56, 30 });
         add(slotA, { 880, 7, 34, 30 });  add(slotB, { 918, 7, 34, 30 });
         add(copy,  { 966, 7, 58, 30 });  add(paste, { 1030, 7, 62, 30 });
-        menu.onClick = name.onClick = [this] { showMenu(); };
         undo.onClick = [this] { proc.undo.undo(); };
         redo.onClick = [this] { proc.undo.redo(); };
-        prev.onClick = [this] { step(-1); };
-        next.onClick = [this] { step(1); };
         slotA.onClick = [this] { select(0); };
         slotB.onClick = [this] { select(1); };
         copy.onClick = [this] { clipboard = snapshot(); };
@@ -424,26 +402,10 @@ private:
         slot = s;
         apply(slots[s]);
     }
-    void step(int d) {
-        proc.undo.beginNewTransaction();
-        proc.setCurrentProgram((proc.getCurrentProgram() + d + numPresets) % numPresets);
-    }
-    void showMenu() {
-        juce::PopupMenu m;
-        for (int i = 0; i < numPresets; ++i) m.addItem(i + 1, presets[i].name, true, i == proc.getCurrentProgram());
-        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(name).withParentComponent(this),
-                        [safe = juce::Component::SafePointer<Editor>(this)](int r) {
-                            if (safe != nullptr && r > 0) {
-                                safe->proc.undo.beginNewTransaction();
-                                safe->proc.setCurrentProgram(r - 1);
-                            }
-                        });
-    }
     void timerCallback() override {
         if (!juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.undo.beginNewTransaction();
         undo.setEnabled(proc.undo.canUndo());
         redo.setEnabled(proc.undo.canRedo());
-        name.setButtonText(presets[proc.getCurrentProgram()].name);
         slotA.setAlpha(slot == 0 ? 1.0f : 0.4f);
         slotB.setAlpha(slot == 1 ? 1.0f : 0.4f);
         shownGr = juce::jmax(proc.meter.load(), shownGr * 0.8f);
@@ -459,8 +421,7 @@ private:
     LimiterButton limit;
     PowerButton power;
     std::unique_ptr<Apvts::ButtonAttachment> eqLink, tubesLink, limitLink, powerLink;
-    juce::TextButton menu { juce::String::fromUTF8("\xe2\x89\xa1") }, undo { "Undo" }, redo { "Redo" },
-                     prev { "<" }, next { ">" }, name, slotA { "A" }, slotB { "B" }, copy { "Copy" }, paste { "Paste" };
+    juce::TextButton undo { "Undo" }, redo { "Redo" }, slotA { "A" }, slotB { "B" }, copy { "Copy" }, paste { "Paste" };
     Values slots[2], clipboard = snapshot();
     int slot = 0;
     float shownGr = 0;

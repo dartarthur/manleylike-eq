@@ -25,23 +25,28 @@ int main() {
     check("high cut floor", magnitudeDb(design(c, fs).cut, 90000, fs), -21, 0.5);
     check("flat low", magnitudeDb(design(Settings{}, fs).low, 50, fs), 0, 0.01);
 
-    // THD of a 1 kHz and 40 Hz sine at -18 dBFS
-    for (double f : {1000.0, 40.0}) {
+    // Manley stage against the VOXBOX measurements, sine at -6 dBFS, EQ flat. dBc per harmonic.
+    struct Ref { double f, h2, h3, h5, h7; };
+    for (const Ref r : { Ref{100, -71, -58.5, -75, -84}, Ref{246, -71, -74, -90.5, -100},
+                         Ref{996, -71, -98.5, -115, -123.5} }) {
         Channel ch; ch.prepare(fs); const auto d = design(Settings{}, fs);
         const int n = (int) fs; std::vector<double> y(n);
-        for (int i = 0; i < 2 * n; ++i) {
-            const double v = ch.run(d, 0.126 * std::sin(2 * kPi * f * i / fs), 1.0, true);
-            if (i >= n) y[i - n] = v;
+        for (int i = 0; i < 3 * n; ++i) {
+            const double v = ch.run(d, 0.5012 * std::sin(2 * kPi * r.f * i / fs), 1.0, true);
+            if (i >= 2 * n) y[i - 2 * n] = v;
         }
-        double h1 = 0, rest = 0;
-        for (int k = 1; k <= 6; ++k) {
+        auto level = [&](int k) {
             std::complex<double> acc = 0;
-            for (int i = 0; i < n; ++i) acc += y[i] * std::polar(1.0, -2 * kPi * f * k * i / fs);
-            const double m = 2 * std::abs(acc) / n;
-            if (k == 1) h1 = m; else rest += m * m;
-            std::printf("  %g Hz harmonic %d: %.1f dBc\n", f, k, 20 * std::log10(m / h1 + 1e-12));
-        }
-        check("THD percent", 100 * std::sqrt(rest) / h1, 0.25, 0.25);
+            for (int i = 0; i < n; ++i) acc += y[i] * std::polar(1.0, -2 * kPi * r.f * k * i / fs);
+            return 20 * std::log10(2 * std::abs(acc) / n + 1e-15);
+        };
+        const double h1 = level(1);
+        std::printf("  %g Hz\n", r.f);
+        check("fundamental dBFS", h1, -6, 0.1);
+        check("H2 dBc", level(2) - h1, r.h2, 1.5);
+        check("H3 dBc", level(3) - h1, r.h3, 1.5);
+        check("H5 dBc", level(5) - h1, r.h5, 2.0);
+        check("H7 dBc", level(7) - h1, r.h7, 2.0);
     }
     // limiter: 1 kHz steady sine, output peak and gain reduction
     for (double level : {-6.0, 6.0, 12.0}) {

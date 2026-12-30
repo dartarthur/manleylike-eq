@@ -107,7 +107,7 @@ struct Transformer {
 
 struct DcBlock {
     double r = 0.999, x1 = 0, y1 = 0;
-    void prepare(double fs) { r = std::exp(-2 * kPi * 4.0 / fs); x1 = y1 = 0; }
+    void prepare(double fs, double hz = 4.0) { r = std::exp(-2 * kPi * hz / fs); x1 = y1 = 0; }
     double run(double x) { y1 = x - x1 + r * y1; x1 = x; return y1; }
 };
 
@@ -149,24 +149,39 @@ private:
     double att = 0, rel = 0, peak = 0, gr = 0;
 };
 
+// Manley iron and tubes, fitted to PluginDoctor measurements of UADx Manley VOXBOX
+// (sine at -6 dBFS): H2 = -71 dBc at every frequency; odd harmonics fall 12 dB/oct with
+// H3 = -58.5 dBc at 100 Hz and H5..H17 matching the series of u*|u|.
+struct Iron {
+    static constexpr double kOdd = 1.4, kFluxHz = 10.0;
+    double a = 0, flux = 0;
+    void prepare(double fs) { a = std::exp(-2 * kPi * kFluxHz / fs); flux = 0; }
+    double run(double x, double amount) {
+        flux = a * flux + (1 - a) * x;
+        const double u = std::clamp(flux, -1.0, 1.0);
+        return x - amount * kOdd * u * std::abs(u);
+    }
+};
+constexpr double kTubeEven = 1.127e-3; // x^2 term
+
 class Channel {
 public:
     void prepare(double sampleRate) {
-        inTx.prepare(sampleRate, 30); outTx.prepare(sampleRate, 30); dc.prepare(sampleRate);
+        inTx.prepare(sampleRate); outTx.prepare(sampleRate); dc.prepare(sampleRate, 3.5);
         low = {}; high = {}; cut = {};
     }
     // drive: 1 = nominal. analog = false bypasses the nonlinear stages.
     double run(const Design& d, double x, double drive, bool analog) {
-        if (analog) x = inTx.run(x, 0.5 * drive);
+        if (analog) x = inTx.run(x, 0.5 * drive);        // half of the iron before the EQ
         x = cut.run(d.cut, high.run(d.high, low.run(d.low, x)));
         if (analog) {
-            x = shaper(x, 0.12 * drive, 0.25);              // single-ended tube stage, mostly 2nd
-            x = dc.run(outTx.run(x, 0.8 * drive));
+            x += drive * kTubeEven * std::clamp(x * x, 0.0, 16.0); // tube stage, 2nd harmonic
+            x = dc.run(outTx.run(x, 0.5 * drive));
         }
         return x;
     }
 private:
-    Transformer inTx, outTx;
+    Iron inTx, outTx;
     DcBlock dc;
     State low, high, cut;
 };
