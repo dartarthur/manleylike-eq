@@ -92,14 +92,15 @@ struct DcBlock {
 
 // Diode-bridge limiter in the manner of the Neve 33609: 4 ms attack, 50 ms recovery, adjustable threshold.
 // Harmonics and low-end roll-off fitted to PluginDoctor measurements of Arturia Comp DIODE-609.
-// The fit was made with the unit's threshold at 0 dBFS. Signal-path distortion (even harmonics)
-// is referred to kReferenceDb so it does not change with the knob; the static odd
-// harmonics that appear at threshold follow the knob.
+// The unit was measured with its threshold at 0 dBFS. Even harmonics depend on absolute level;
+// odd harmonics appear as the output approaches the threshold.
 class Limiter {
 public:
-    static constexpr double kReferenceDb = -3.0, kAttack = 0.004, kRecovery = 0.050;
+    static constexpr double kAttack = 0.004, kRecovery = 0.050;
     static constexpr double kEven = 2.83e-4;                              // x^2: diode bridge
-    static constexpr double kOdd[] = {3.16e-4, 5.96e-5, 7.9e-6, 2.37e-5, 3.2e-6}; // H3..H11 at threshold
+    // H3, H5 ... H25 with the output at threshold, dB
+    static constexpr double kOddDb[] = {-70, -84.3, -101.5, -92.3, -110, -115, -121, -111, -124, -120.5, -125, -121};
+    static constexpr int kOrder = 25;
 
     void prepare(double fs) {
         att = std::exp(-1.0 / (kAttack * fs));
@@ -109,6 +110,9 @@ public:
         const double w2 = 2 * kPi * 11.8, w1 = 2 * kPi * 6.8;
         hp2 = bilinear(1, 0, 0, 1, w2 / 1.0, w2 * w2, warpK(11.8, fs));
         hp1 = bilinear(0, 1, 0, 0, 1, w1, warpK(6.8, fs));
+        for (int i = 0; i < 12; ++i) odds[i] = std::pow(10.0, kOddDb[i] / 20);
+        holdRel = std::exp(-1.0 / (0.5 * fs));
+        hold = 0;
         for (auto& c : ch) c = {};
         needleUp = 1 - std::exp(-1.0 / (0.006 * fs));
         needleDown = 24.0 / 2.8 / fs;
@@ -122,7 +126,6 @@ public:
     // Stereo-linked, one call per sample. n is 1 or 2.
     void run(double* x, int n) {
         const double T = std::pow(10.0, thresholdDb / 20);
-        const double R = std::pow(10.0, kReferenceDb / 20);
         double in = 0;
         for (int i = 0; i < n; ++i) in = std::max(in, std::abs(x[i]));
         peak = std::max(in, peak * rel);                  // peak detector
@@ -136,20 +139,22 @@ public:
         gr = slow + engaged * (target - slow);
         needle = gr > needle ? needle + needleUp * (gr - needle) : std::max(gr, needle - needleDown);
         const double g = std::pow(10.0, -gr / 20);
-        double w = std::min(1.0, peak * g / T);           // static odd harmonics appear near threshold
+        // a slow hold of the output level, so the static harmonics do not flutter at low frequencies
+        hold = std::max(std::min(in, peak) * g, hold * holdRel);
+        double w = std::min(1.0, hold / T);
         w = w * w * w; w *= w;
 
         for (int i = 0; i < n; ++i) {
             Path& c = ch[i];
             const double v = x[i] * g, u = std::clamp(v / T, -1.0, 1.0);
-            const double r = std::clamp(v / R, -1.0, 1.0);
+            const double r = std::clamp(v, -4.0, 4.0);       // wide: clipping here adds H4, H8...
             double prev = u, cur = 2 * u * u - 1, odd = 0;  // Chebyshev polynomials T1, T2
-            for (int k = 3; k <= 11; ++k) {
+            for (int k = 3; k <= kOrder; ++k) {
                 const double next = 2 * u * cur - prev;
                 prev = cur; cur = next;
-                if (k & 1) odd += kOdd[(k - 3) / 2] * cur;
+                if (k & 1) odd += odds[(k - 3) / 2] * cur;
             }
-            const double y = v + R * kEven * r * r + T * w * odd;
+            const double y = v + kEven * r * r + T * w * odd;
             x[i] = c.s1.run(hp1, c.s2.run(hp2, y));
         }
     }
@@ -158,7 +163,7 @@ private:
     struct Path { State s2, s1; };
     Path ch[2];
     Coeffs hp2, hp1;
-    double thresholdDb = kReferenceDb, needleUp = 0, needleDown = 0, needle = 0;
+    double odds[12] {}, hold = 0, holdRel = 0, thresholdDb = -3.0, needleUp = 0, needleDown = 0, needle = 0;
     double att = 0, rel = 0, blend = 0, peak = 0, slow = 0, engaged = 0, gr = 0;
 };
 

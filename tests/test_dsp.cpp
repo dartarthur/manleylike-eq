@@ -60,17 +60,21 @@ int main() {
         std::printf("  limiter in %g dBFS, GR %.2f dB\n", level, lim.reductionDb());
         check("limiter output peak dB", 20 * std::log10(pk), std::min(level, -3.0), 0.8);
     }
-    // limiter harmonics against DIODE-609; levels are relative to each unit's threshold (theirs 0 dBFS)
-    struct L { double f, level, h2, h3, h5, tolOdd; };
-    for (const L r : { L{100, 6, -77, -32, -38, 2}, L{246, 6, -77, -39.5, -45, 2.5}, L{996, 6, -77, -51, -56.5, 3.5},
-                       L{100, 0, -77, -70, -84, 3}, L{996, 0, -77, -70, -84.5, 3} }) {
-        Limiter lim; lim.prepare(fs);
-        const double a = std::pow(10.0, (Limiter::kReferenceDb + r.level) / 20);
-        const int n = (int) fs; std::vector<double> y(n);
-        for (int i = 0; i < 3 * n; ++i) {
+    // limiter against DIODE-609, same settings as measured: threshold 0 dBFS, same input levels
+    struct L { double f, level; std::vector<std::pair<int, double>> h; double tol; };
+    for (const L& r : { L{96.9,  6, {{2,-77},{3,-32},{5,-38},{7,-42.5}}, 2},
+                        L{246,   6, {{2,-77},{3,-39.5},{5,-45},{7,-48.5}}, 2.5},
+                        L{996,   6, {{2,-77},{3,-51},{5,-56.5},{7,-60}}, 3.5},
+                        L{96.9,  0, {{2,-77},{3,-70},{5,-84},{7,-100},{9,-92.5},{11,-109.5},{17,-111}}, 2.5},
+                        L{996,   0, {{2,-77},{3,-70},{5,-84.5},{7,-102.5},{9,-92.5},{11,-110.5},{17,-111}}, 2},
+                        L{96.9, -6, {{2,-83.5}}, 1}, L{996, -18, {{2,-95}}, 1} }) {
+        Limiter lim; lim.prepare(fs); lim.setThreshold(0);
+        const double a = std::pow(10.0, r.level / 20);
+        const int n = (int) (10 * fs); std::vector<double> y(n);
+        for (int i = 0; i < n + (int) fs; ++i) {
             double x = a * std::sin(2 * kPi * r.f * i / fs);
             lim.run(&x, 1);
-            if (i >= 2 * n) y[i - 2 * n] = x;
+            if (i >= fs) y[i - (int) fs] = x;
         }
         auto level = [&](int k) {
             std::complex<double> acc = 0;
@@ -78,10 +82,12 @@ int main() {
             return 20 * std::log10(2 * std::abs(acc) / n + 1e-15);
         };
         const double h1 = level(1);
-        std::printf("  limiter %g Hz, %g dB re threshold\n", r.f, r.level);
-        check("H2 dBc", level(2) - h1, r.h2, 3);
-        check("H3 dBc", level(3) - h1, r.h3, r.tolOdd);
-        check("H5 dBc", level(5) - h1, r.h5, r.tolOdd + 1);
+        std::printf("  limiter %g Hz, %g dBFS\n", r.f, r.level);
+        for (const auto& [k, want] : r.h) {
+            char name[16]; std::snprintf(name, sizeof name, "H%d dBc", k);
+            check(name, level(k) - h1, want, r.tol);
+        }
+        if (r.level <= 0) check("H4 absent (below -120)", std::max(-120.0, level(4) - h1), -120, 0.1);
     }
     // the first cycles of a hit still follow the 4 ms attack
     {
