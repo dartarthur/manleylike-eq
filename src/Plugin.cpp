@@ -6,8 +6,8 @@ namespace {
 using Apvts = juce::AudioProcessorValueTreeState;
 
 const char* const ids[] = { "lowBoost", "lowCut", "lowSel", "highBoost", "bandwidth", "highSel",
-                            "highCut", "cutSel", "drive", "output", "eqIn", "analog", "limiter", "power" };
-constexpr int numParams = 14;
+                            "highCut", "cutSel", "drive", "output", "eqIn", "analog", "limiter", "power", "threshold" };
+constexpr int numParams = 15;
 
 Apvts::ParameterLayout layout() {
     Apvts::ParameterLayout l;
@@ -37,6 +37,7 @@ Apvts::ParameterLayout layout() {
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"analog", 1}, "Tubes + Iron", true));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"limiter", 2}, "Limiter", false));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"power", 2}, "Power", true));
+    knob("threshold", "Threshold dB", -18, 0, -3);
     return l;
 }
 
@@ -136,6 +137,7 @@ private:
         // signal order: EQ with tubes and iron -> limiter -> output level
         const bool power = current[13] > 0.5f, eqIn = current[10] > 0.5f;
         const bool analog = current[11] > 0.5f, limit = current[12] > 0.5f;
+        limiter.setThreshold(current[14]);
         if (!power) { meter = 0; return; }
         if (limit && !limiterWas) limiter.prepare(rate);
         limiterWas = limit;
@@ -149,7 +151,7 @@ private:
             if (limit) limiter.run(v, n);
             for (int ch = 0; ch < n; ++ch) x[ch][i] = (float) (out * v[ch]);
         }
-        meter = limit ? (float) limiter.reductionDb() : 0.0f;
+        meter = limit ? (float) limiter.meterDb() : 0.0f;
     }
 
     std::atomic<float>* raw[numParams] {};
@@ -269,6 +271,7 @@ public:
             { "highCut",   "HIGH ATTEN",      823, 175, ten,                false },
             { "cutSel",    "ATTEN SEL",       940, 175, choices("cutSel"),  true  },
             { "drive",     "DRIVE dB",        213, 372, { "-12", "", "-6", "", "0", "", "6", "", "12", "", "18" }, false },
+            { "threshold", "THRESHOLD dB",    495, 372, { "-18", "", "", "-12", "", "", "-6", "", "", "0" }, false },
             { "output",    "OUTPUT dB",       940, 372, { "-24", "", "", "-15", "", "", "-6", "", "0", "", "", "9", "12" }, false },
         };
         for (auto& d : defs) {
@@ -333,17 +336,9 @@ public:
         text(g, "IN", 384, 334);
         text(g, "OUT", 384, 404);
         text(g, "LIMITER", 603, 324);
-        text(g, "50 ms  /  -3 dBFS", 603, 421);
+        text(g, "50 ms", 603, 421);
 
-        // gain reduction meter, one lamp per 1.5 dB
-        text(g, "GAIN REDUCTION dB", 758, 346);
-        for (int i = 0; i < 8; ++i) {
-            const bool lit = shownGr > 1.5f * (float) i + 0.25f;
-            g.setColour(lit ? juce::Colour(0xffffb23c) : juce::Colour(0xff453526));
-            g.fillRoundedRectangle(678.0f + 21.0f * (float) i, 361.0f, 15.0f, 12.0f, 2.0f);
-        }
-        g.setColour(ink);
-        for (int i = 1; i < 8; i += 2) text(g, juce::String(1.5 * (i + 1), 0), 685 + 21 * i, 386);
+        meterFace(g, { 676.0f, 300.0f, 190.0f, 128.0f });
     }
 
 private:
@@ -353,6 +348,40 @@ private:
         g.setColour(ink);
         g.setFont(juce::FontOptions(13.0f));
         g.drawText(t, cx - 70, cy - 8, 140, 16, juce::Justification::centred);
+    }
+    // Moving-coil style gain reduction meter: rests at 0 on the right, 4 dB per PPM step.
+    void meterFace(juce::Graphics& g, juce::Rectangle<float> box) const {
+        g.setColour(juce::Colour(0xff101012));
+        g.fillRoundedRectangle(box, 6.0f);
+        const auto face = box.reduced(7.0f);
+        g.setGradientFill({ juce::Colour(0xfffbe9b8), 0, face.getY(), juce::Colour(0xffe9c985), 0, face.getBottom(), false });
+        g.fillRoundedRectangle(face, 3.0f);
+        const juce::Point<float> pivot(face.getCentreX(), face.getBottom() + 14.0f);
+        const float radius = 92.0f, sweep = 0.78f;
+        auto angle = [&](float db) { return sweep - 2.0f * sweep * juce::jlimit(0.0f, 20.0f, db) / 20.0f; };
+        const juce::Colour print(0xff221c14);
+        g.setColour(print);
+        juce::Path arc;
+        arc.addCentredArc(pivot.x, pivot.y, radius, radius, 0, -sweep, sweep, true);
+        g.strokePath(arc, juce::PathStrokeType(1.4f));
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        for (int db = 0; db <= 20; db += 2) {
+            const float a = angle((float) db);
+            const bool major = db % 4 == 0;
+            g.drawLine({ pivot.getPointOnCircumference(radius, a),
+                         pivot.getPointOnCircumference(radius + (major ? 8.0f : 4.0f), a) }, major ? 1.6f : 1.0f);
+            if (major)
+                g.drawText(juce::String(db), juce::Rectangle<float>(22, 12)
+                               .withCentre(pivot.getPointOnCircumference(radius + 15.0f, a)),
+                           juce::Justification::centred);
+        }
+        g.drawText("GR dB  PPM", face.withTrimmedTop(58).withHeight(14), juce::Justification::centred);
+        juce::Graphics::ScopedSaveState clip(g);
+        g.reduceClipRegion(face.toNearestInt());
+        g.setColour(juce::Colour(0xffb02a1c));
+        g.drawLine({ pivot, pivot.getPointOnCircumference(radius + 6.0f, angle(shownGr)) }, 1.8f);
+        g.setColour(print);
+        g.fillEllipse(juce::Rectangle<float>(34, 34).withCentre(pivot));
     }
     static void rack(juce::Graphics& g, juce::Rectangle<int> r) {
         g.setGradientFill({ juce::Colour(0xffa9a59f), 0, (float) r.getY(), juce::Colour(0xff6f6b67), 0, (float) r.getBottom(), false });
@@ -408,7 +437,7 @@ private:
         redo.setEnabled(proc.undo.canRedo());
         slotA.setAlpha(slot == 0 ? 1.0f : 0.4f);
         slotB.setAlpha(slot == 1 ? 1.0f : 0.4f);
-        shownGr = juce::jmax(proc.meter.load(), shownGr * 0.8f);
+        shownGr = proc.meter.load();   // ballistics are applied in the limiter
         repaint();
     }
 

@@ -66,7 +66,7 @@ int main() {
                        L{100, 0, -77, -70, -84, 3}, L{996, 0, -77, -70, -84.5, 3},
                        L{100, -18, -95, -73.5, -82.5, 3}, L{246, -18, -95.5, -81.5, -90.5, 3} }) {
         Limiter lim; lim.prepare(fs);
-        const double a = std::pow(10.0, (Limiter::kThresholdDb + r.level) / 20);
+        const double a = std::pow(10.0, (Limiter::kReferenceDb + r.level) / 20);
         const int n = (int) fs; std::vector<double> y(n);
         for (int i = 0; i < 3 * n; ++i) {
             double x = a * std::sin(2 * kPi * r.f * i / fs);
@@ -89,6 +89,35 @@ int main() {
         Limiter lim; lim.prepare(fs);
         for (int i = 0; i < (int) (0.001 * fs); ++i) { double x = 1.0; lim.run(&x, 1); }
         check("GR 1 ms after onset, dB", lim.reductionDb(), 0.75, 0.3);
+    }
+    // threshold knob
+    for (double t : {-18.0, -10.0, 0.0}) {
+        Limiter lim; lim.prepare(fs); lim.setThreshold(t); double pk = 0;
+        for (int i = 0; i < (int) fs; ++i) {
+            double x = std::sin(2 * kPi * 1000 * i / fs) * 1.41;
+            lim.run(&x, 1);
+            if (i > fs / 2) pk = std::max(pk, std::abs(x));
+        }
+        check("output follows threshold, dB", 20 * std::log10(pk), t, 0.8);
+    }
+    // needle: nearly full reading after a short burst, slow return
+    {
+        Limiter lim; lim.prepare(fs); lim.setThreshold(-18);
+        for (int i = 0; i < (int) (0.2 * fs); ++i) { double x = 1.0; lim.run(&x, 1); }
+        const double full = lim.meterDb();
+        check("needle steady, dB", full, 0.99 * 18, 0.3);
+        for (int i = 0; i < (int) (1.0 * fs); ++i) { double x = 0; lim.run(&x, 1); }
+        check("needle 1 s later, dB", lim.meterDb(), full - 24.0 / 2.8, 0.5);
+    }
+    // top end against the VOXBOX sweep
+    {
+        TopEnd top; top.prepare(fs);
+        auto mag = [&](double f) { double m = 0; for (const auto& c : top.c) m += magnitudeDb(c, f, fs); return m; };
+        check("top 1 kHz", mag(1000), 0, 0.1);
+        check("top 10 kHz", mag(10000), -0.08, 0.1);
+        check("top 20 kHz", mag(20000), -0.3, 0.1);
+        check("top 26 kHz", mag(26000), -5, 2);
+        check("top 40 kHz below -40", std::max(0.0, mag(40000) + 40), 0, 0.01);
     }
     return fails;
 }

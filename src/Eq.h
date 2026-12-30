@@ -90,12 +90,14 @@ struct DcBlock {
     double run(double x) { y1 = x - x1 + r * y1; x1 = x; return y1; }
 };
 
-// Diode-bridge limiter in the manner of the Neve 33609: 4 ms attack, 50 ms recovery, threshold -3 dBFS.
+// Diode-bridge limiter in the manner of the Neve 33609: 4 ms attack, 50 ms recovery, adjustable threshold.
 // Harmonics and low-end roll-off fitted to PluginDoctor measurements of Arturia Comp DIODE-609.
-// All levels in the fit are relative to the threshold.
+// The fit was made with the unit's threshold at 0 dBFS. Signal-path distortion (even harmonics,
+// hysteresis) is referred to kReferenceDb so it does not change with the knob; the static odd
+// harmonics that appear at threshold follow the knob.
 class Limiter {
 public:
-    static constexpr double kThresholdDb = -3.0, kAttack = 0.004, kRecovery = 0.050;
+    static constexpr double kReferenceDb = -3.0, kAttack = 0.004, kRecovery = 0.050;
     static constexpr double kEven = 2.83e-4;                              // x^2: diode bridge
     static constexpr double kOdd[] = {3.16e-4, 5.96e-5, 7.9e-6, 2.37e-5, 3.2e-6}; // H3..H11 at threshold
     static constexpr double kHyst = 0.0047;                               // transformer hysteresis
@@ -111,17 +113,23 @@ public:
         hp2 = bilinear(1, 0, 0, 1, w2 / 1.0, w2 * w2, warpK(11.8, fs));
         hp1 = bilinear(0, 1, 0, 0, 1, w1, warpK(6.8, fs));
         for (auto& c : ch) c = {};
-        peak = slow = engaged = gr = 0;
+        needleUp = 1 - std::exp(-1.0 / (0.006 * fs));
+        needleDown = 24.0 / 2.8 / fs;
+        peak = slow = engaged = gr = needle = 0;
     }
+    void setThreshold(double db) { thresholdDb = std::clamp(db, -18.0, 0.0); }
     double reductionDb() const { return gr; }
+    // Gain reduction as a PPM-style needle reads it: 10 ms integration, 24 dB return in 2.8 s.
+    double meterDb() const { return needle; }
 
     // Stereo-linked, one call per sample. n is 1 or 2.
     void run(double* x, int n) {
-        const double T = std::pow(10.0, kThresholdDb / 20);
+        const double T = std::pow(10.0, thresholdDb / 20);
+        const double R = std::pow(10.0, kReferenceDb / 20);
         double in = 0;
         for (int i = 0; i < n; ++i) in = std::max(in, std::abs(x[i]));
         peak = std::max(in, peak * rel);                  // peak detector
-        const double over = 20 * std::log10(peak + 1.0e-12) - kThresholdDb;
+        const double over = 20 * std::log10(peak + 1.0e-12) - thresholdDb;
         // hard knee, about 100:1, as on the measured unit
         const double target = over > 0 ? 0.99 * over : 0.0;
         // The first hit goes through with the 4 ms attack. Once limiting is established the gain
@@ -129,6 +137,7 @@ public:
         slow = target > slow ? att * slow + (1 - att) * target : target;
         engaged = blend * engaged + (1 - blend) * (target > 0 ? 1.0 : 0.0);
         gr = slow + engaged * (target - slow);
+        needle = gr > needle ? needle + needleUp * (gr - needle) : std::max(gr, needle - needleDown);
         const double g = std::pow(10.0, -gr / 20);
         double w = std::min(1.0, peak * g / T);           // static odd harmonics appear near threshold
         w = w * w * w; w *= w;
@@ -136,15 +145,16 @@ public:
         for (int i = 0; i < n; ++i) {
             Path& c = ch[i];
             const double v = x[i] * g, u = std::clamp(v / T, -1.0, 1.0);
+            const double r = std::clamp(v / R, -1.0, 1.0);
             double prev = u, cur = 2 * u * u - 1, odd = 0;  // Chebyshev polynomials T1, T2
             for (int k = 3; k <= 11; ++k) {
                 const double next = 2 * u * cur - prev;
                 prev = cur; cur = next;
                 if (k & 1) odd += kOdd[(k - 3) / 2] * cur;
             }
-            c.flux = fluxA * c.flux + (1 - fluxA) * v / T;
+            c.flux = fluxA * c.flux + (1 - fluxA) * v / R;
             c.hyst = hystA * c.hyst + (1 - hystA) * kHyst * std::tanh(c.flux / 2.0e-5);
-            const double y = v + T * (kEven * u * u + w * odd + c.hyst);
+            const double y = v + R * (kEven * r * r + c.hyst) + T * w * odd;
             x[i] = c.s1.run(hp1, c.s2.run(hp2, y));
         }
     }
@@ -153,6 +163,7 @@ private:
     struct Path { double flux = 0, hyst = 0; State s2, s1; };
     Path ch[2];
     Coeffs hp2, hp1;
+    double thresholdDb = kReferenceDb, needleUp = 0, needleDown = 0, needle = 0;
     double att = 0, rel = 0, blend = 0, fluxA = 0, hystA = 0, peak = 0, slow = 0, engaged = 0, gr = 0;
 };
 
@@ -171,11 +182,39 @@ struct Iron {
 };
 constexpr double kTubeEven = 1.127e-3; // x^2 term
 
+// Top end of the measured VOXBOX: a gentle droop (-0.3 dB at 20 kHz) and a steep cut above 24 kHz
+// (8th-order elliptic, analog prototype normalised to its pass-band edge).
+struct TopEnd {
+    static constexpr double kEdge = 25300.0;
+    static constexpr double kSos[4][6] = {
+        {0.001, 0, 0.02287271853, 1, 0.9579220493, 0.3220958199},
+        {1, 0, 3.312007171, 1, 0.593387082, 0.6503828439},
+        {1, 0, 1.814679732, 1, 0.2663583483, 0.9303192191},
+        {1, 0, 1.487470292, 1, 0.07199011862, 1.055288451}};
+    Coeffs c[5];
+    State z[5];
+    void prepare(double fs) {
+        const double w = 2 * kPi * kEdge, k = warpK(kEdge, fs);
+        for (int i = 0; i < 4; ++i) {
+            const double* s = kSos[i];
+            c[i] = bilinear(s[0], s[1] * w, s[2] * w * w, s[3], s[4] * w, s[5] * w * w, k);
+        }
+        const double wd = 2 * kPi * 74000.0;
+        c[4] = bilinear(0, 0, wd, 0, 1, wd, warpK(20000.0, fs));
+        for (auto& s : z) s = {};
+    }
+    double run(double x) {
+        for (int i = 0; i < 5; ++i) x = z[i].run(c[i], x);
+        return x;
+    }
+};
+
 class Channel {
 public:
     void prepare(double sampleRate) {
         inTx.prepare(sampleRate); outTx.prepare(sampleRate); dc.prepare(sampleRate, 3.5);
         low = {}; high = {}; cut = {};
+        top.prepare(sampleRate);
     }
     // drive: 1 = nominal. analog = false bypasses the nonlinear stages.
     double run(const Design& d, double x, double drive, bool analog) {
@@ -185,12 +224,13 @@ public:
             x += drive * kTubeEven * std::clamp(x * x, 0.0, 16.0); // tube stage, 2nd harmonic
             x = dc.run(outTx.run(x, 0.5 * drive));
         }
-        return x;
+        return top.run(x);
     }
 private:
     Iron inTx, outTx;
     DcBlock dc;
     State low, high, cut;
+    TopEnd top;
 };
 
 } // namespace mleq
