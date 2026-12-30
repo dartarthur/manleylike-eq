@@ -84,69 +84,76 @@ inline double magnitudeDb(const Coeffs& c, double f, double fs) {
     return 20 * std::log10(std::abs((c.b0 + c.b1 * z + c.b2 * z * z) / (1.0 + c.a1 * z + c.a2 * z * z)));
 }
 
-// Asymmetric soft clipper with unit slope at zero and f(0) = 0.
-inline double shaper(double x, double k, double bias) {
-    const double t = std::tanh(bias);
-    return (std::tanh(k * x + bias) - t) / (k * (1 - t * t));
-}
-
-// Transformer: saturation acts on flux (integrated signal), so it grows as frequency falls.
-struct Transformer {
-    double a = 0, flux = 0, prev = 0;
-    void prepare(double fs, double cornerHz) { a = std::exp(-2 * kPi * cornerHz / fs); flux = prev = 0; }
-    double run(double x, double drive) {
-        flux = a * flux + (1 - a) * x;
-        const double k = std::max(1.0e-6, drive);
-        const double sat = std::tanh(k * flux) / k;       // odd harmonics
-        const double extra = sat - flux;
-        const double y = x + (extra - a * prev) / (1 - a); // exact inverse of the integrator
-        prev = extra;
-        return y;
-    }
-};
-
 struct DcBlock {
     double r = 0.999, x1 = 0, y1 = 0;
     void prepare(double fs, double hz = 4.0) { r = std::exp(-2 * kPi * hz / fs); x1 = y1 = 0; }
     double run(double x) { y1 = x - x1 + r * y1; x1 = x; return y1; }
 };
 
-// Diode-bridge limiter in the manner of the Neve 2264: fixed 4 ms attack, 50 ms recovery,
-// threshold -3 dBFS. Modelled, not measured.
+// Diode-bridge limiter in the manner of the Neve 33609: 4 ms attack, 50 ms recovery, threshold -3 dBFS.
+// Harmonics and low-end roll-off fitted to PluginDoctor measurements of Arturia Comp DIODE-609.
+// All levels in the fit are relative to the threshold.
 class Limiter {
 public:
-    static constexpr double kThresholdDb = -3.0, kAttack = 0.004, kRecovery = 0.050, kKneeDb = 2.0;
+    static constexpr double kThresholdDb = -3.0, kAttack = 0.004, kRecovery = 0.050;
+    static constexpr double kEven = 2.83e-4;                              // x^2: diode bridge
+    static constexpr double kOdd[] = {3.16e-4, 5.96e-5, 7.9e-6, 2.37e-5, 3.2e-6}; // H3..H11 at threshold
+    static constexpr double kHyst = 0.0047;                               // transformer hysteresis
 
     void prepare(double fs) {
         att = std::exp(-1.0 / (kAttack * fs));
         rel = std::exp(-1.0 / (kRecovery * fs));
-        for (auto& c : ch) { c.tx.prepare(fs, 30); c.dc.prepare(fs); }
-        peak = gr = 0;
+        blend = std::exp(-1.0 / (0.030 * fs));
+        fluxA = std::exp(-2 * kPi * 10.0 / fs);
+        hystA = std::exp(-2 * kPi * 4.0 / fs);
+        // output transformer roll-off: 2nd order at 11.8 Hz (Q 1) and 1st order at 6.8 Hz
+        const double w2 = 2 * kPi * 11.8, w1 = 2 * kPi * 6.8;
+        hp2 = bilinear(1, 0, 0, 1, w2 / 1.0, w2 * w2, warpK(11.8, fs));
+        hp1 = bilinear(0, 1, 0, 0, 1, w1, warpK(6.8, fs));
+        for (auto& c : ch) c = {};
+        peak = slow = engaged = gr = 0;
     }
     double reductionDb() const { return gr; }
 
     // Stereo-linked, one call per sample. n is 1 or 2.
     void run(double* x, int n) {
+        const double T = std::pow(10.0, kThresholdDb / 20);
         double in = 0;
         for (int i = 0; i < n; ++i) in = std::max(in, std::abs(x[i]));
         peak = std::max(in, peak * rel);                  // peak detector
         const double over = 20 * std::log10(peak + 1.0e-12) - kThresholdDb;
-        double target = 0;
-        if (over > kKneeDb / 2)       target = over;
-        else if (over > -kKneeDb / 2) target = (over + kKneeDb / 2) * (over + kKneeDb / 2) / (2 * kKneeDb);
-        target *= 0.99;                                   // about 100:1
-        gr = target > gr ? att * gr + (1 - att) * target : target;
+        // hard knee, about 100:1, as on the measured unit
+        const double target = over > 0 ? 0.99 * over : 0.0;
+        // The first hit goes through with the 4 ms attack. Once limiting is established the gain
+        // follows the detector directly, which makes the in-cycle ripple (odd harmonics) of the 609.
+        slow = target > slow ? att * slow + (1 - att) * target : target;
+        engaged = blend * engaged + (1 - blend) * (target > 0 ? 1.0 : 0.0);
+        gr = slow + engaged * (target - slow);
         const double g = std::pow(10.0, -gr / 20);
-        // the bridge gets dirtier the harder it works
-        const double k = 0.15 + 0.02 * std::min(gr, 20.0);
-        for (int i = 0; i < n; ++i)
-            x[i] = ch[i].dc.run(ch[i].tx.run(shaper(x[i] * g, k, 0.05), 0.6));
+        double w = std::min(1.0, peak * g / T);           // static odd harmonics appear near threshold
+        w = w * w * w; w *= w;
+
+        for (int i = 0; i < n; ++i) {
+            Path& c = ch[i];
+            const double v = x[i] * g, u = std::clamp(v / T, -1.0, 1.0);
+            double prev = u, cur = 2 * u * u - 1, odd = 0;  // Chebyshev polynomials T1, T2
+            for (int k = 3; k <= 11; ++k) {
+                const double next = 2 * u * cur - prev;
+                prev = cur; cur = next;
+                if (k & 1) odd += kOdd[(k - 3) / 2] * cur;
+            }
+            c.flux = fluxA * c.flux + (1 - fluxA) * v / T;
+            c.hyst = hystA * c.hyst + (1 - hystA) * kHyst * std::tanh(c.flux / 2.0e-5);
+            const double y = v + T * (kEven * u * u + w * odd + c.hyst);
+            x[i] = c.s1.run(hp1, c.s2.run(hp2, y));
+        }
     }
 
 private:
-    struct Path { Transformer tx; DcBlock dc; };
+    struct Path { double flux = 0, hyst = 0; State s2, s1; };
     Path ch[2];
-    double att = 0, rel = 0, peak = 0, gr = 0;
+    Coeffs hp2, hp1;
+    double att = 0, rel = 0, blend = 0, fluxA = 0, hystA = 0, peak = 0, slow = 0, engaged = 0, gr = 0;
 };
 
 // Manley iron and tubes, fitted to PluginDoctor measurements of UADx Manley VOXBOX
