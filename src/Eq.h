@@ -96,7 +96,7 @@ struct DcBlock {
 // odd harmonics appear as the output approaches the threshold.
 class Limiter {
 public:
-    static constexpr double kAttack = 0.004, kRecovery = 0.050;
+    static constexpr double kAttack = 0.004, kRecovery = 0.050, kHeadroomDb = 1.5;
     static constexpr double kEven = 2.83e-4;                              // x^2: diode bridge
     // H3, H5 ... H25 with the output at threshold, dB
     static constexpr double kOddDb[] = {-70, -84.3, -101.5, -92.3, -110, -115, -121, -111, -124, -120.5, -125, -121};
@@ -105,7 +105,7 @@ public:
     void prepare(double fs) {
         att = std::exp(-1.0 / (kAttack * fs));
         rel = std::exp(-1.0 / (kRecovery * fs));
-        blend = std::exp(-1.0 / (0.030 * fs));
+        memory = std::exp(-1.0 / (0.200 * fs));
         // output transformer roll-off: 2nd order at 11.8 Hz (Q 1) and 1st order at 6.8 Hz
         const double w2 = 2 * kPi * 11.8, w1 = 2 * kPi * 6.8;
         hp2 = bilinear(1, 0, 0, 1, w2 / 1.0, w2 * w2, warpK(11.8, fs));
@@ -116,7 +116,7 @@ public:
         for (auto& c : ch) c = {};
         needleUp = 1 - std::exp(-1.0 / (0.006 * fs));
         needleDown = 24.0 / 2.8 / fs;
-        peak = slow = engaged = gr = needle = 0;
+        peak = reached = gr = needle = 0;
     }
     void setThreshold(double db) { thresholdDb = std::clamp(db, -18.0, 0.0); }
     double reductionDb() const { return gr; }
@@ -132,11 +132,14 @@ public:
         const double over = 20 * std::log10(peak + 1.0e-12) - thresholdDb;
         // hard knee, about 100:1, as on the measured unit
         const double target = over > 0 ? 0.99 * over : 0.0;
-        // The first hit goes through with the 4 ms attack. Once limiting is established the gain
-        // follows the detector directly, which makes the in-cycle ripple (odd harmonics) of the 609.
-        slow = target > slow ? att * slow + (1 - att) * target : target;
-        engaged = blend * engaged + (1 - blend) * (target > 0 ? 1.0 : 0.0);
-        gr = slow + engaged * (target - slow);
+        // `reached` is how deep the 4 ms attack has got. It charges only while the signal really is
+        // above threshold, so a short spike cannot keep it charging through the detector's release.
+        // Up to that depth the gain follows the detector (in-cycle ripple: the 609's odd harmonics).
+        // It aims 1.5 dB past the target so that sustained material ends up following the detector.
+        const double goal = target + kHeadroomDb;
+        if (in > T && goal > reached) reached = att * reached + (1 - att) * goal;
+        else                          reached *= memory;
+        gr = std::min(target, reached);
         needle = gr > needle ? needle + needleUp * (gr - needle) : std::max(gr, needle - needleDown);
         const double g = std::pow(10.0, -gr / 20);
         // a slow hold of the output level, so the static harmonics do not flutter at low frequencies
@@ -164,7 +167,7 @@ private:
     Path ch[2];
     Coeffs hp2, hp1;
     double odds[12] {}, hold = 0, holdRel = 0, thresholdDb = -3.0, needleUp = 0, needleDown = 0, needle = 0;
-    double att = 0, rel = 0, blend = 0, peak = 0, slow = 0, engaged = 0, gr = 0;
+    double att = 0, rel = 0, memory = 0, peak = 0, reached = 0, gr = 0;
 };
 
 // Manley iron and tubes, fitted to PluginDoctor measurements of UADx Manley VOXBOX

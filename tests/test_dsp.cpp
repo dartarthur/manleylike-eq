@@ -89,11 +89,22 @@ int main() {
         }
         if (r.level <= 0) check("H4 absent (below -120)", std::max(-120.0, level(4) - h1), -120, 0.1);
     }
+    // short peaks must see the 4 ms attack, not be stretched by the detector's release
+    for (double ms : {0.3, 1.0, 4.0, 20.0}) {
+        Limiter lim; lim.prepare(fs); lim.setThreshold(0); double most = 0;
+        for (int i = 0; i < (int) (0.3 * fs); ++i) {
+            double x = i < ms * 1e-3 * fs ? 2.0 * std::cos(2 * kPi * 1000 * i / fs) : 0.0;
+            lim.run(&x, 1);
+            most = std::max(most, lim.reductionDb());
+        }
+        std::printf("  burst %g ms\n", ms);
+        check("max GR dB", most, 5.96 * (1 - std::exp(-ms / 4)), 0.4);
+    }
     // the first cycles of a hit still follow the 4 ms attack
     {
         Limiter lim; lim.prepare(fs);
         for (int i = 0; i < (int) (0.001 * fs); ++i) { double x = 1.0; lim.run(&x, 1); }
-        check("GR 1 ms after onset, dB", lim.reductionDb(), 0.75, 0.3);
+        check("GR 1 ms after onset, dB", lim.reductionDb(), 0.9, 0.3);
     }
     // threshold knob
     for (double t : {-18.0, -10.0, 0.0}) {
