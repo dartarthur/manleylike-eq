@@ -355,7 +355,7 @@ public:
         text(g, "IN", 384, 334);
         text(g, "OUT", 384, 404);
         text(g, "LIMITER", 603, 324);
-        text(g, "50 ms  /  0 dBFS", 603, 421);
+        text(g, "50 ms  /  -3 dBFS", 603, 421);
 
         // gain reduction meter, one lamp per 1.5 dB
         text(g, "GAIN REDUCTION dB", 758, 346);

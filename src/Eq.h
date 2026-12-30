@@ -111,11 +111,11 @@ struct DcBlock {
     double run(double x) { y1 = x - x1 + r * y1; x1 = x; return y1; }
 };
 
-// Diode-bridge limiter in the manner of the Neve 2264: fixed 1 ms attack, 50 ms recovery,
-// threshold 0 dBFS. Modelled, not measured.
+// Diode-bridge limiter in the manner of the Neve 2264: fixed 4 ms attack, 50 ms recovery,
+// threshold -3 dBFS. Modelled, not measured.
 class Limiter {
 public:
-    static constexpr double kThresholdDb = 0.0, kAttack = 0.001, kRecovery = 0.050, kKneeDb = 2.0;
+    static constexpr double kThresholdDb = -3.0, kAttack = 0.004, kRecovery = 0.050, kKneeDb = 2.0;
 
     void prepare(double fs) {
         att = std::exp(-1.0 / (kAttack * fs));
