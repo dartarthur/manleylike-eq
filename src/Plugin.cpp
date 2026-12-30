@@ -6,14 +6,15 @@ namespace {
 using Apvts = juce::AudioProcessorValueTreeState;
 
 const char* const ids[] = { "lowBoost", "lowCut", "lowSel", "highBoost", "bandwidth", "highSel",
-                            "highCut", "cutSel", "drive", "output", "eqIn", "analog", "limiter", "power", "threshold" };
-constexpr int numParams = 15;
+                            "highCut", "cutSel", "output", "eqIn", "limiter", "power", "threshold" };
+enum { pLowBoost, pLowCut, pLowSel, pHighBoost, pBandwidth, pHighSel, pHighCut, pCutSel,
+       pOutput, pEqIn, pLimiter, pPower, pThreshold, numParams };
 
 Apvts::ParameterLayout layout() {
     Apvts::ParameterLayout l;
     auto knob = [&](const char* id, const char* name, float lo, float hi, float def) {
         l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id, 1}, name,
-              juce::NormalisableRange<float>(lo, hi, 0.01f), def));
+              juce::NormalisableRange<float>(lo, hi, 1.0f), def));   // whole steps only
     };
     auto choice = [&](const char* id, const char* name, juce::StringArray c, int def) {
         l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id, 1}, name, c, def));
@@ -22,22 +23,21 @@ Apvts::ParameterLayout layout() {
     knob("lowCut", "LF Atten", 0, 10, 0);
     choice("lowSel", "LF Freq", {"20", "30", "60", "90", "120"}, 2);
     knob("highBoost", "HF Boost", 0, 10, 0);
-    // 5 sits at twelve o'clock: 1..5 fills the left half, 5..10 the right
-    l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bandwidth", 1}, "Bandwidth",
-          juce::NormalisableRange<float>(1.0f, 10.0f,
-              [](float, float, float p) { return p < 0.5f ? 1.0f + 8.0f * p : 5.0f + 10.0f * (p - 0.5f); },
-              [](float, float, float v) { return v < 5.0f ? (v - 1.0f) / 8.0f : 0.5f + (v - 5.0f) / 10.0f; }),
-          5.0f));
+    // whole steps; 5 sits at twelve o'clock: 1..5 fills the left half, 5..10 the right
+    juce::NormalisableRange<float> bw(1.0f, 10.0f,
+        [](float, float, float p) { return p < 0.5f ? 1.0f + 8.0f * p : 5.0f + 10.0f * (p - 0.5f); },
+        [](float, float, float v) { return v < 5.0f ? (v - 1.0f) / 8.0f : 0.5f + (v - 5.0f) / 10.0f; },
+        [](float lo, float hi, float v) { return juce::jlimit(lo, hi, std::round(v)); });
+    bw.interval = 1.0f;
+    l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"bandwidth", 1}, "Bandwidth", bw, 5.0f));
     choice("highSel", "HF Freq", {"1k", "1.5k", "2k", "3k", "4k", "5k", "8k", "10k", "12k", "14k", "16k"}, 3);
     knob("highCut", "HF Atten", 0, 10, 0);
     choice("cutSel", "Atten Freq", {"4k", "8k", "12k", "16k", "20k"}, 2);
-    knob("drive", "Drive dB", -12, 18, 0);
     knob("output", "Output dB", -24, 12, 0);
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"eqIn", 1}, "In", true));
-    l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"analog", 1}, "Tubes + Iron", true));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"limiter", 2}, "Limiter", false));
     l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"power", 2}, "Power", true));
-    knob("threshold", "Threshold dB", -18, 0, -3);
+    knob("threshold", "Threshold dB", -18, 0, 0);
     return l;
 }
 
@@ -123,31 +123,31 @@ private:
         const float glide = 1.0f - std::exp(-(float) len / (float) (0.02 * rate));
         for (int i = 0; i < numParams; ++i) {
             const float t = raw[i]->load();
-            const bool isSwitch = i == 2 || i == 5 || i == 7 || i >= 10;
-
+            const bool isSwitch = i == pLowSel || i == pHighSel || i == pCutSel
+                               || i == pEqIn || i == pLimiter || i == pPower;
             current[i] = isSwitch ? t : current[i] + glide * (t - current[i]);
         }
+        // EQ In and Power bypass the whole plugin, limiter and output level included
+        if (current[pPower] < 0.5f || current[pEqIn] < 0.5f) { meter = 0; limiterWas = false; return; }
+
         mleq::Settings s;
-        s.lowBoost = current[0]; s.lowCut = current[1]; s.lowSel = (int) current[2];
-        s.highBoost = current[3]; s.bandwidth = current[4]; s.highSel = (int) current[5];
-        s.highCut = current[6]; s.cutSel = (int) current[7];
+        s.lowBoost = current[pLowBoost]; s.lowCut = current[pLowCut]; s.lowSel = (int) current[pLowSel];
+        s.highBoost = current[pHighBoost]; s.bandwidth = current[pBandwidth]; s.highSel = (int) current[pHighSel];
+        s.highCut = current[pHighCut]; s.cutSel = (int) current[pCutSel];
         const auto design = mleq::design(s, rate);
-        const double drive = juce::Decibels::decibelsToGain((double) current[8]);
-        const double out = juce::Decibels::decibelsToGain((double) current[9]);
-        // signal order: EQ with tubes and iron -> limiter -> output level
-        const bool power = current[13] > 0.5f, eqIn = current[10] > 0.5f;
-        const bool analog = current[11] > 0.5f, limit = current[12] > 0.5f;
-        limiter.setThreshold(current[14]);
-        if (!power) { meter = 0; return; }
+        const double out = juce::Decibels::decibelsToGain((double) current[pOutput]);
+        const bool limit = current[pLimiter] > 0.5f;
+        limiter.setThreshold(current[pThreshold]);
         if (limit && !limiterWas) limiter.prepare(rate);
         limiterWas = limit;
+
+        // signal order: EQ with tubes, iron and top-end roll-off -> limiter -> output level
         const int n = (int) juce::jmin((size_t) 2, up.getNumChannels());
         float* x[2] {};
         for (int ch = 0; ch < n; ++ch) x[ch] = up.getChannelPointer((size_t) ch) + pos;
         for (size_t i = 0; i < len; ++i) {
             double v[2] {};
-            for (int ch = 0; ch < n; ++ch)
-                v[ch] = eqIn ? channels[ch].run(design, x[ch][i], drive, analog) : (double) x[ch][i];
+            for (int ch = 0; ch < n; ++ch) v[ch] = channels[ch].run(design, x[ch][i], 1.0, true);
             if (limit) limiter.run(v, n);
             for (int ch = 0; ch < n; ++ch) x[ch][i] = (float) (out * v[ch]);
         }
@@ -183,6 +183,7 @@ public:
     void drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos,
                           float a0, float a1, juce::Slider& s) override {
         const auto c = juce::Rectangle<int>(x, y, w, h).toFloat().getCentre();
+        if (s.getName() == "thr") { consoleKnob(g, c, a0 + pos * (a1 - a0)); return; }
         const float r = s.getName() == "sel" ? 27.0f : 33.0f;
         const float a = a0 + pos * (a1 - a0);
         g.setColour(juce::Colours::black.withAlpha(0.45f));
@@ -198,6 +199,25 @@ public:
         g.strokePath(grip, juce::PathStrokeType(1.0f));
         g.setColour(ink);
         g.drawLine({ c.getPointOnCircumference(r * 0.25f, a), c.getPointOnCircumference(r, a) }, 3.0f);
+    }
+    // Vintage console knob: ribbed grey skirt, red cap, white pointer.
+    static void consoleKnob(juce::Graphics& g, juce::Point<float> c, float a) {
+        auto disc = [&](float r, juce::Colour top, juce::Colour bottom) {
+            g.setGradientFill({ top, c.x - r * 0.5f, c.y - r, bottom, c.x + r * 0.5f, c.y + r, false });
+            g.fillEllipse(juce::Rectangle<float>(2 * r, 2 * r).withCentre(c));
+        };
+        g.setColour(juce::Colours::black.withAlpha(0.4f));
+        g.fillEllipse(juce::Rectangle<float>(72, 72).withCentre(c.translated(3, 7)));
+        disc(34.0f, juce::Colour(0xffb9bec2), juce::Colour(0xff50555a));
+        g.setColour(juce::Colour(0xff30353a));
+        for (int i = 0; i < 36; ++i) {
+            const float t = a + juce::MathConstants<float>::twoPi * (float) i / 36.0f;
+            g.drawLine({ c.getPointOnCircumference(29.0f, t), c.getPointOnCircumference(34.0f, t) }, 1.6f);
+        }
+        disc(26.0f, juce::Colour(0xffd4d8da), juce::Colour(0xff6c7277));
+        disc(20.0f, juce::Colour(0xffe2584a), juce::Colour(0xff86201a));
+        g.setColour(juce::Colours::white);
+        g.drawLine({ c.getPointOnCircumference(3.0f, a), c.getPointOnCircumference(26.0f, a) }, 3.0f);
     }
 };
 
@@ -270,16 +290,15 @@ public:
             { "bandwidth", "BANDWIDTH",       705, 175, { "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" }, false },
             { "highCut",   "HIGH ATTEN",      823, 175, ten,                false },
             { "cutSel",    "ATTEN SEL",       940, 175, choices("cutSel"),  true  },
-            { "drive",     "DRIVE dB",        213, 372, { "-12", "", "-6", "", "0", "", "6", "", "12", "", "18" }, false },
-            { "threshold", "THRESHOLD dB",    495, 372, { "-18", "", "", "-12", "", "", "-6", "", "", "0" }, false },
+            { "threshold", "THRESHOLD dB",    400, 372, { "-18", "", "", "-12", "", "", "-6", "", "", "0" }, false },
             { "output",    "OUTPUT dB",       940, 372, { "-24", "", "", "-15", "", "", "-6", "", "0", "", "", "9", "12" }, false },
         };
         for (auto& d : defs) {
             auto* s = knobs.add(new juce::Slider(juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox));
-            s->setName(d.selector ? "sel" : "knob");
+            s->setName(juce::String(d.id) == "threshold" ? "thr" : d.selector ? "sel" : "knob");
             s->setRotaryParameters(juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
             s->setPopupDisplayEnabled(!d.selector, false, this);
-            s->setBounds(juce::Rectangle<int>(84, 84).withCentre({ d.x, d.y }));
+            s->setBounds(juce::Rectangle<int>(96, 96).withCentre({ d.x, d.y }));
             addAndMakeVisible(s);
             links.add(new Apvts::SliderAttachment(p.state, d.id, *s));
             if (auto* param = dynamic_cast<juce::RangedAudioParameter*>(p.state.getParameter(d.id)))
@@ -287,11 +306,9 @@ public:
         }
         auto add = [&](juce::Component& c, juce::Rectangle<int> r) { c.setBounds(r); addAndMakeVisible(c); };
         add(eqIn,    { 1053, 194, 30, 44 });
-        add(tubes,   { 369, 344, 30, 46 });
-        add(limit,   { 569, 338, 68, 68 });
+        add(limit,   { 508, 338, 68, 68 });
         add(power,   { kW - 46, 6, 32, 32 });
         eqLink    = std::make_unique<Apvts::ButtonAttachment>(p.state, "eqIn", eqIn);
-        tubesLink = std::make_unique<Apvts::ButtonAttachment>(p.state, "analog", tubes);
         limitLink = std::make_unique<Apvts::ButtonAttachment>(p.state, "limiter", limit);
         powerLink = std::make_unique<Apvts::ButtonAttachment>(p.state, "power", power);
 
@@ -318,6 +335,14 @@ public:
         rack(g, { 6, 58, kW - 12, 206 });
         rack(g, { 6, 270, kW - 12, 174 });
 
+        const juce::Rectangle<float> module(318.0f, 280.0f, 544.0f, 154.0f);
+        g.setGradientFill({ juce::Colour(0xff66788a), 0, module.getY(), juce::Colour(0xff44525f), 0, module.getBottom(), false });
+        g.fillRoundedRectangle(module, 4.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.5f));
+        g.drawRoundedRectangle(module, 4.0f, 1.5f);
+        for (float x : { module.getX() + 13, module.getRight() - 13 })
+            for (float y : { module.getY() + 13, module.getBottom() - 13 }) screw(g, x, y, 6.0f, x + y);
+
         g.setColour(ink.withAlpha(0.8f));
         for (int x : { 397, 1000 }) g.fillRect(x, 92, 1, 154);
         for (size_t i = 0; i < defs.size(); ++i) dial(g, defs[i]);
@@ -332,13 +357,10 @@ public:
         g.fillEllipse(1060, 156, 16, 16);
         text(g, "EQ IN", 1068, 184);
         text(g, "BYPASS", 1068, 245);
-        text(g, "TUBES + IRON", 384, 312);
-        text(g, "IN", 384, 334);
-        text(g, "OUT", 384, 404);
-        text(g, "LIMITER", 603, 324);
-        text(g, "50 ms", 603, 421);
+        text(g, "LIMITER", 542, 324);
+        text(g, "50 ms", 542, 421);
 
-        meterFace(g, { 676.0f, 300.0f, 190.0f, 128.0f });
+        meterFace(g, { 624.0f, 294.0f, 204.0f, 126.0f });
     }
 
 private:
@@ -349,16 +371,18 @@ private:
         g.setFont(juce::FontOptions(13.0f));
         g.drawText(t, cx - 70, cy - 8, 140, 16, juce::Justification::centred);
     }
-    // Moving-coil style gain reduction meter: rests at 0 on the right, 4 dB per PPM step.
+    // Gain reduction meter: rests at 0 on the left and swings right, ballistics of a PPM.
     void meterFace(juce::Graphics& g, juce::Rectangle<float> box) const {
-        g.setColour(juce::Colour(0xff101012));
-        g.fillRoundedRectangle(box, 6.0f);
-        const auto face = box.reduced(7.0f);
-        g.setGradientFill({ juce::Colour(0xfffbe9b8), 0, face.getY(), juce::Colour(0xffe9c985), 0, face.getBottom(), false });
+        g.setColour(juce::Colours::black.withAlpha(0.35f));
+        g.fillRoundedRectangle(box.translated(2, 4), 8.0f);
+        g.setGradientFill({ juce::Colour(0xff34373a), 0, box.getY(), juce::Colour(0xff08090a), 0, box.getBottom(), false });
+        g.fillRoundedRectangle(box, 8.0f);
+        const auto face = box.reduced(9.0f);
+        g.setGradientFill({ juce::Colour(0xfff6f0da), 0, face.getY(), juce::Colour(0xffd9d0b0), 0, face.getBottom(), false });
         g.fillRoundedRectangle(face, 3.0f);
         const juce::Point<float> pivot(face.getCentreX(), face.getBottom() + 14.0f);
-        const float radius = 92.0f, sweep = 0.78f;
-        auto angle = [&](float db) { return sweep - 2.0f * sweep * juce::jlimit(0.0f, 20.0f, db) / 20.0f; };
+        const float radius = 90.0f, sweep = 0.80f;
+        auto angle = [&](float db) { return -sweep + 2.0f * sweep * juce::jlimit(0.0f, 20.0f, db) / 20.0f; };
         const juce::Colour print(0xff221c14);
         g.setColour(print);
         juce::Path arc;
@@ -375,7 +399,7 @@ private:
                                .withCentre(pivot.getPointOnCircumference(radius + 15.0f, a)),
                            juce::Justification::centred);
         }
-        g.drawText("GR dB  PPM", face.withTrimmedTop(58).withHeight(14), juce::Justification::centred);
+        g.drawText("GAIN REDUCTION dB", face.withTrimmedTop(56).withHeight(14), juce::Justification::centred);
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(face.toNearestInt());
         g.setColour(juce::Colour(0xffb02a1c));
@@ -388,14 +412,32 @@ private:
         g.fillRoundedRectangle(r.toFloat(), 5.0f);
         g.setColour(plum);
         g.fillRoundedRectangle(r.reduced(36, 12).toFloat(), 6.0f);
-        for (int x : { r.getX() + 18, r.getRight() - 18 })
-            for (int y : { r.getY() + 22, r.getBottom() - 22 }) {
-                g.setColour(juce::Colour(0xff151517));
-                g.fillEllipse((float) x - 10, (float) y - 10, 20, 20);
-                g.setColour(juce::Colour(0xff8c8a86));
-                g.fillRect(x - 5, y - 1, 10, 2);
-                g.fillRect(x - 1, y - 5, 2, 10);
-            }
+        for (int x : { r.getX() + 19, r.getRight() - 19 })
+            for (int y : { r.getY() + 24, r.getBottom() - 24 })
+                screw(g, (float) x, (float) y, 12.0f, (float) (x + 3 * y));
+    }
+    // Domed pan-head screw on a washer, with a recessed cross.
+    static void screw(juce::Graphics& g, float x, float y, float r, float seed) {
+        const juce::Point<float> c(x, y);
+        auto circle = [&](float rad, juce::Point<float> at) { return juce::Rectangle<float>(2 * rad, 2 * rad).withCentre(at); };
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillEllipse(circle(r * 1.22f, c.translated(r * 0.15f, r * 0.3f)));
+        g.setGradientFill({ juce::Colour(0xffe6e3dd), x - r, y - r, juce::Colour(0xff4a4744), x + r, y + r, false });
+        g.fillEllipse(circle(r * 1.15f, c));
+        g.setColour(juce::Colour(0xff17161a));
+        g.fillEllipse(circle(r * 0.92f, c));
+        g.setGradientFill({ juce::Colour(0xff8d8a90), x - r * 0.35f, y - r * 0.45f, juce::Colour(0xff121114), x + r * 0.6f, y + r * 0.8f, true });
+        g.fillEllipse(circle(r * 0.84f, c));
+        const auto turn = juce::AffineTransform::rotation(std::fmod(seed * 0.13f, 1.5f)).translated(x, y);
+        juce::Path cross;
+        cross.addRoundedRectangle(-r * 0.55f, -r * 0.13f, r * 1.1f, r * 0.26f, r * 0.08f);
+        cross.addRoundedRectangle(-r * 0.13f, -r * 0.55f, r * 0.26f, r * 1.1f, r * 0.08f);
+        g.setColour(juce::Colours::white.withAlpha(0.35f));
+        g.fillPath(cross, turn.translated(0.0f, r * 0.09f));
+        g.setColour(juce::Colour(0xff050506));
+        g.fillPath(cross, turn);
+        g.setColour(juce::Colours::white.withAlpha(0.45f));
+        g.fillEllipse(circle(r * 0.13f, c.translated(-r * 0.38f, -r * 0.45f)));
     }
     void dial(juce::Graphics& g, const Knob& k) const {
         g.setColour(ink);
@@ -446,10 +488,10 @@ private:
     std::vector<Knob> defs;
     juce::OwnedArray<juce::Slider> knobs;
     juce::OwnedArray<Apvts::SliderAttachment> links;
-    Toggle eqIn, tubes;
+    Toggle eqIn;
     LimiterButton limit;
     PowerButton power;
-    std::unique_ptr<Apvts::ButtonAttachment> eqLink, tubesLink, limitLink, powerLink;
+    std::unique_ptr<Apvts::ButtonAttachment> eqLink, limitLink, powerLink;
     juce::TextButton undo { "Undo" }, redo { "Redo" }, slotA { "A" }, slotB { "B" }, copy { "Copy" }, paste { "Paste" };
     Values slots[2], clipboard = snapshot();
     int slot = 0;
