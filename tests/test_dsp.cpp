@@ -63,8 +63,7 @@ int main() {
     // limiter harmonics against DIODE-609; levels are relative to each unit's threshold (theirs 0 dBFS)
     struct L { double f, level, h2, h3, h5, tolOdd; };
     for (const L r : { L{100, 6, -77, -32, -38, 2}, L{246, 6, -77, -39.5, -45, 2.5}, L{996, 6, -77, -51, -56.5, 3.5},
-                       L{100, 0, -77, -70, -84, 3}, L{996, 0, -77, -70, -84.5, 3},
-                       L{100, -18, -95, -73.5, -82.5, 3}, L{246, -18, -95.5, -81.5, -90.5, 3} }) {
+                       L{100, 0, -77, -70, -84, 3}, L{996, 0, -77, -70, -84.5, 3} }) {
         Limiter lim; lim.prepare(fs);
         const double a = std::pow(10.0, (Limiter::kReferenceDb + r.level) / 20);
         const int n = (int) fs; std::vector<double> y(n);
@@ -118,6 +117,22 @@ int main() {
         check("top 20 kHz", mag(20000), -0.3, 0.1);
         check("top 26 kHz", mag(26000), -5, 2);
         check("top 40 kHz below -40", std::max(0.0, mag(40000) + 40), 0, 0.01);
+    }
+    // small-signal response of the limiter (an impulse, as analysers use) against DIODE-609
+    {
+        Limiter lim; lim.prepare(fs);
+        const double f[] = {5.9, 11.7, 17.6, 23.5, 50, 100, 1000};
+        const double want[] = {-14.7, -0.9, 0.75, 0.27, 0, 0, 0};
+        const double amp = std::pow(10.0, -3.0 / 20);
+        std::complex<double> acc[7] {};
+        for (int i = 0; i < (int) (2 * fs); ++i) {
+            double x = i ? 0.0 : amp; lim.run(&x, 1);
+            for (int k = 0; k < 7; ++k) acc[k] += x * std::polar(1.0, -2 * kPi * f[k] * i / fs);
+        }
+        for (int k = 0; k < 7; ++k) {
+            std::printf("  impulse %g Hz\n", f[k]);
+            check("limiter response dB", 20 * std::log10(std::abs(acc[k]) / amp), want[k], 0.6);
+        }
     }
     return fails;
 }

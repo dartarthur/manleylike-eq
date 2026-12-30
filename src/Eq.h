@@ -92,22 +92,19 @@ struct DcBlock {
 
 // Diode-bridge limiter in the manner of the Neve 33609: 4 ms attack, 50 ms recovery, adjustable threshold.
 // Harmonics and low-end roll-off fitted to PluginDoctor measurements of Arturia Comp DIODE-609.
-// The fit was made with the unit's threshold at 0 dBFS. Signal-path distortion (even harmonics,
-// hysteresis) is referred to kReferenceDb so it does not change with the knob; the static odd
+// The fit was made with the unit's threshold at 0 dBFS. Signal-path distortion (even harmonics)
+// is referred to kReferenceDb so it does not change with the knob; the static odd
 // harmonics that appear at threshold follow the knob.
 class Limiter {
 public:
     static constexpr double kReferenceDb = -3.0, kAttack = 0.004, kRecovery = 0.050;
     static constexpr double kEven = 2.83e-4;                              // x^2: diode bridge
     static constexpr double kOdd[] = {3.16e-4, 5.96e-5, 7.9e-6, 2.37e-5, 3.2e-6}; // H3..H11 at threshold
-    static constexpr double kHyst = 0.0047;                               // transformer hysteresis
 
     void prepare(double fs) {
         att = std::exp(-1.0 / (kAttack * fs));
         rel = std::exp(-1.0 / (kRecovery * fs));
         blend = std::exp(-1.0 / (0.030 * fs));
-        fluxA = std::exp(-2 * kPi * 10.0 / fs);
-        hystA = std::exp(-2 * kPi * 4.0 / fs);
         // output transformer roll-off: 2nd order at 11.8 Hz (Q 1) and 1st order at 6.8 Hz
         const double w2 = 2 * kPi * 11.8, w1 = 2 * kPi * 6.8;
         hp2 = bilinear(1, 0, 0, 1, w2 / 1.0, w2 * w2, warpK(11.8, fs));
@@ -152,19 +149,17 @@ public:
                 prev = cur; cur = next;
                 if (k & 1) odd += kOdd[(k - 3) / 2] * cur;
             }
-            c.flux = fluxA * c.flux + (1 - fluxA) * v / R;
-            c.hyst = hystA * c.hyst + (1 - hystA) * kHyst * std::tanh(c.flux / 2.0e-5);
-            const double y = v + R * (kEven * r * r + c.hyst) + T * w * odd;
+            const double y = v + R * kEven * r * r + T * w * odd;
             x[i] = c.s1.run(hp1, c.s2.run(hp2, y));
         }
     }
 
 private:
-    struct Path { double flux = 0, hyst = 0; State s2, s1; };
+    struct Path { State s2, s1; };
     Path ch[2];
     Coeffs hp2, hp1;
     double thresholdDb = kReferenceDb, needleUp = 0, needleDown = 0, needle = 0;
-    double att = 0, rel = 0, blend = 0, fluxA = 0, hystA = 0, peak = 0, slow = 0, engaged = 0, gr = 0;
+    double att = 0, rel = 0, blend = 0, peak = 0, slow = 0, engaged = 0, gr = 0;
 };
 
 // Manley iron and tubes, fitted to PluginDoctor measurements of UADx Manley VOXBOX
