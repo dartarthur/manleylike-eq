@@ -1,11 +1,11 @@
-# ManleyLike EQ
+# ML EQ
 
 VST3 для Windows: пассивный программный эквалайзер в духе Pultec EQP-1A с моделью ламп и трансформаторов.
 Неофициальный проект, не связан с Manley Laboratories и Universal Audio.
 
 ## Установка
-Actions → последний зелёный запуск `build` → артефакт `ManleyLikeEQ-VST3-Windows`.
-Распакуйте `ManleyLike EQ.vst3` в `C:\Program Files\Common Files\VST3`.
+Actions → последний зелёный запуск `build` → артефакт `ML-EQ-VST3-Windows`.
+Распакуйте `ML EQ.vst3` в `C:\Program Files\Common Files\VST3`.
 
 ## Что внутри
 - НЧ: сеть Boost и сеть Atten суммируются параллельно, поэтому при обеих ручках появляется провал.

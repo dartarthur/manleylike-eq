@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ManleyLikeEQ VERSION 0.7.0 LANGUAGES C CXX)
+project(ManleyLikeEQ VERSION 0.7.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
@@ -8,7 +8,7 @@ FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(ManleyLikeEQ
-    PRODUCT_NAME "ManleyLike EQ"
+    PRODUCT_NAME "ML EQ"
     COMPANY_NAME "1SD"
     PLUGIN_MANUFACTURER_CODE Dart
     PLUGIN_CODE Mleq

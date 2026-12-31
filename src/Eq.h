@@ -171,19 +171,20 @@ private:
 };
 
 // Manley iron and tubes, fitted to PluginDoctor measurements of UADx Manley VOXBOX
-// (sine at -6 dBFS): H2 = -71 dBc at every frequency; odd harmonics fall 12 dB/oct with
+// (sine at -6 dBFS): H2 = -73.5 dBc at every frequency; odd harmonics fall 12 dB/oct with
 // H3 = -58.5 dBc at 100 Hz and H5..H17 matching the series of u*|u|.
 struct Iron {
     static constexpr double kOdd = 1.4, kFluxHz = 10.0;
     double a = 0, flux = 0;
     void prepare(double fs) { a = std::exp(-2 * kPi * kFluxHz / fs); flux = 0; }
-    double run(double x, double amount) {
+    // what the core takes away from x
+    double distortion(double x, double amount) {
         flux = a * flux + (1 - a) * x;
         const double u = std::clamp(flux, -1.0, 1.0);
-        return x - amount * kOdd * u * std::abs(u);
+        return amount * kOdd * u * std::abs(u);
     }
 };
-constexpr double kTubeEven = 1.127e-3; // x^2 term
+constexpr double kTubeEven = 8.52e-4; // x^2 term
 
 // Top end of the measured VOXBOX: a gentle droop (-0.3 dB at 20 kHz) and a steep cut above 24 kHz
 // (8th-order elliptic, analog prototype normalised to its pass-band edge).
@@ -217,22 +218,26 @@ public:
     void prepare(double sampleRate) {
         inTx.prepare(sampleRate); outTx.prepare(sampleRate); dc.prepare(sampleRate, 3.5);
         low = {}; high = {}; cut = {};
+        lowD = {}; highD = {}; cutD = {};
         top.prepare(sampleRate);
     }
     // drive: 1 = nominal. analog = false bypasses the nonlinear stages.
+    // Every distortion product is worked out from the undistorted signal and added once, so one
+    // stage never re-distorts another's output: the VOXBOX has H2 and odd harmonics, no H4, H6...
     double run(const Design& d, double x, double drive, bool analog) {
-        if (analog) x = inTx.run(x, 0.5 * drive);        // half of the iron before the EQ
-        x = cut.run(d.cut, high.run(d.high, low.run(d.low, x)));
+        double y = cut.run(d.cut, high.run(d.high, low.run(d.low, x)));
         if (analog) {
-            x += drive * kTubeEven * std::clamp(x * x, 0.0, 16.0); // tube stage, 2nd harmonic
-            x = dc.run(outTx.run(x, 0.5 * drive));
+            // half of the iron sits before the EQ, so its distortion goes through the EQ too
+            const double before = cutD.run(d.cut, highD.run(d.high, lowD.run(d.low, inTx.distortion(x, 0.5 * drive))));
+            const double tube = drive * kTubeEven * std::clamp(y * y, 0.0, 16.0); // 2nd harmonic
+            y = dc.run(y + tube - before - outTx.distortion(y, 0.5 * drive));
         }
-        return top.run(x);
+        return top.run(y);
     }
 private:
     Iron inTx, outTx;
     DcBlock dc;
-    State low, high, cut;
+    State low, high, cut, lowD, highD, cutD;
     TopEnd top;
 };
 

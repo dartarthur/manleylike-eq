@@ -13,9 +13,9 @@ jobs:
         run: |
           Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip
           Expand-Archive pv.zip -DestinationPath pv
-          $p = Start-Process -Wait -PassThru -NoNewWindow pv/pluginval.exe -ArgumentList '--strictness-level 5 --skip-gui-tests --validate "build/ManleyLikeEQ_artefacts/Release/VST3/ManleyLike EQ.vst3"'
+          $p = Start-Process -Wait -PassThru -NoNewWindow pv/pluginval.exe -ArgumentList '--strictness-level 5 --skip-gui-tests --validate "build/ManleyLikeEQ_artefacts/Release/VST3/ML EQ.vst3"'
           exit $p.ExitCode
       - uses: actions/upload-artifact@v4
         with:
-          name: ManleyLikeEQ-VST3-Windows
+          name: ML-EQ-VST3-Windows
           path: build/ManleyLikeEQ_artefacts/Release/VST3

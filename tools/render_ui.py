@@ -202,8 +202,8 @@ def panel():
     for x, y in ((1166, 374), (1604, 374), (1166, 632), (1604, 632), (1385, 628)):
         screw(x, y, 13, 0.62, M["screw"], random.uniform(0, 1.5))
     # limiter button socket
-    box(936, 428, 1078, 578, 14, 0.27, 0.46, M["bake2"], 0.05)
-    box(948, 440, 1066, 566, 8, 0.40, 0.465, M["groove"], 0.005)
+    box(936, 447, 1078, 597, 14, 0.27, 0.46, M["bake2"], 0.05)
+    box(948, 459, 1066, 585, 8, 0.40, 0.465, M["groove"], 0.005)
     # lamp bezel and bypass socket
     lathe([(0.21, 0.14), (0.20, 0.23), (0.15, 0.25)], M["silver"], 64, at=(19.98, -1.66))
     lathe([(0.29, 0.14), (0.28, 0.21), (0.24, 0.23)], M["silver"], 64, at=(19.98, -2.49))
@@ -353,16 +353,14 @@ def lettering(img):
     text(1998, 203, "EQ IN", 19, "Bold")
     text(1998, 287, "BYPASS", 19, "Bold")
 
-    text(300, 488, "ML AUDIO", 44, "Bold", track=2)
-    d.line([P(185, 534), P(415, 534)], fill=(236, 232, 222, 120), width=round(2 * K))
-    for i, s in enumerate(("VINTAGE", "COMPRESSION", "LIMITER")):
-        text(300, 562 + i * 25, s, 17, "Medium", track=5)
+    text(300, 494, "2264x", 58, "Bold", track=3)
+    d.line([P(196, 537), P(404, 537)], fill=(236, 232, 222, 120), width=round(2 * K))
+    text(300, 569, "VINTAGE LIMITER", 17, "Medium", track=4)
 
     text(732, 366, "THRESHOLD dB", 25, "Bold")
     dial(732, 522, 94, steps(19), ["-18" if i == 0 else "-12" if i == 6 else "-6" if i == 12 else "0" if i == 18 else ""
                                    for i in range(19)], 23, 33)
-    text(1007, 397, "LIMITER", 25, "Bold")
-    text(1007, 619, "50 ms", 24, "Bold")
+    text(1007, 366, "LIMITER", 25, "Bold")
     text(1890, 366, "OUTPUT dB", 25, "Bold")
     out = {0: "-24", 9: "-15", 18: "-6", 24: "0", 33: "+9", 36: "+12"}
     dial(1890, 522, 88, steps(37)[::3], [out.get(i, "") for i in range(0, 37, 3)], 23, 32)

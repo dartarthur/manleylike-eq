@@ -27,8 +27,8 @@ int main() {
 
     // Manley stage against the VOXBOX measurements, sine at -6 dBFS, EQ flat. dBc per harmonic.
     struct Ref { double f, h2, h3, h5, h7; };
-    for (const Ref r : { Ref{100, -71, -58.5, -75, -84}, Ref{246, -71, -74, -90.5, -100},
-                         Ref{996, -71, -98.5, -115, -123.5} }) {
+    for (const Ref r : { Ref{100, -73.5, -58.5, -75, -84}, Ref{246, -73.5, -74, -90.5, -100},
+                         Ref{277, -73.4, -76.1, -92.7, -101.9}, Ref{996, -73.5, -98.5, -115, -123.5} }) {
         Channel ch; ch.prepare(fs); const auto d = design(Settings{}, fs);
         const int n = (int) fs; std::vector<double> y(n);
         for (int i = 0; i < 3 * n; ++i) {
@@ -47,6 +47,8 @@ int main() {
         check("H3 dBc", level(3) - h1, r.h3, 1.5);
         check("H5 dBc", level(5) - h1, r.h5, 2.0);
         check("H7 dBc", level(7) - h1, r.h7, 2.0);
+        for (int k : { 4, 6, 8 })       // the VOXBOX has none above its noise floor
+            check("even harmonic absent", std::max(level(k) - h1, -140.0), -140, 8);
     }
     // limiter: 1 kHz steady sine, output peak and gain reduction
     for (double level : {-6.0, 6.0, 12.0}) {

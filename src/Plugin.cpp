@@ -49,7 +49,7 @@ public:
         for (int i = 0; i < numParams; ++i) raw[i] = state.getRawParameterValue(ids[i]);
     }
 
-    const juce::String getName() const override { return "ManleyLike EQ"; }
+    const juce::String getName() const override { return "ML EQ"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.2; }
@@ -296,7 +296,7 @@ public:
                 s->setDoubleClickReturnValue(true, param->convertFrom0to1(param->getDefaultValue()));
         }
         auto add = [&](juce::Component& c, juce::Rectangle<int> r) { c.setBounds(r); panel.addAndMakeVisible(c); };
-        add(limit,  juce::Rectangle<int>(150, 150).withCentre({ 1007, 503 }));
+        add(limit,  juce::Rectangle<int>(150, 150).withCentre({ 1007, 522 }));
         add(bypass, { 1958, 136, 80, 150 });
         add(meter,  { Meter::x, Meter::y, Meter::w, Meter::h });
         eqLink    = std::make_unique<Apvts::ButtonAttachment>(p.state, "eqIn", bypass);
